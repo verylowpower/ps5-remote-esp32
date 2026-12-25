@@ -1,0 +1,79 @@
+# Manual only: nothing runs on push, pull request or release.
+# Dispatch it from the Actions tab when you actually want a firmware build:
+#   ps5-remote-factory.bin  first install over USB, flash at offset 0x0
+#   firmware.bin            update over Wi-Fi (web UI > Device > Firmware, or /api/ota)
+# Building locally is the normal path: `node tools/obf/obf.mjs unseal --src src` then `pio run`.
+name: Firmware
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      # The .enc files are sealed with a key derived from a constant in tools/obf/obf.mjs, so this
+      # works with no secret at all. If the OBF_KEY secret is set it takes priority (and the file's
+      # sha256 tag decides whether it actually fits).
+      - name: Unseal sources
+        env:
+          OBF_KEY: ${{ secrets.OBF_KEY }}
+        run: node tools/obf/obf.mjs unseal --src src
+
+      # diagnostics channel: the build log is pushed to the ci-log branch so it can be read
+      # without repository admin rights
+      - name: Install PlatformIO and esptool
+        run: pip install "platformio>=6.2,<7" "esptool>=5,<6"
+
+      - name: Build
+        run: |
+          set +e
+          pio run 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            # surface the compiler diagnostics as check annotations (readable without admin)
+            tail -60 build.log | tr -d '\r' \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
+
+      # Offsets as used by PlatformIO's upload: bootloader 0x1000, partition table 0x8000,
+      # otadata 0xf000, app (ota_0) 0x20000 - see partitions.csv
+      - name: Create factory image
+        run: |
+          b=.pio/build/esp32dev
+          mkdir -p dist
+          esptool --chip esp32 merge-bin -o dist/ps5-remote-factory.bin \
+            --flash-mode dio --flash-freq 40m --flash-size 4MB \
+            0x1000 $b/bootloader.bin 0x8000 $b/partitions.bin \
+            0xf000 $b/ota_data_initial.bin 0x20000 $b/firmware.bin
+          cp $b/firmware.bin dist/firmware.bin
+          cd dist && sha256sum *.bin > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      # Windows end-user package: double-click setup_esp32.bat (reads the DualSense over USB,
+      # asks for Wi-Fi + Telegram bot token, flashes this factory image and configures it).
+      - name: Package Windows setup
+        run: |
+          mkdir -p pkg/tools
+          cp setup_esp32.bat LICENSE THIRD_PARTY_LICENSES pkg/
+          cp tools/setup.ps1 tools/read_ds5_mac.py pkg/tools/
+          cp dist/ps5-remote-factory.bin pkg/
+          (cd pkg && zip -r ../dist/ps5-remote-setup.zip .)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ps5-remote-firmware
+          path: dist/

@@ -1,0 +1,31 @@
+# Guards the non-commercial notice. Manual only: the same check runs on every commit and push
+# through .git/hooks (installed by `node tools/license_guard.mjs --install-hooks`), so no CI is
+# needed. Dispatch this workflow from the Actions tab if you want it checked on GitHub as well.
+# Second, independent check: plain grep, so a rewritten guard script still fails.
+name: License notice
+
+on:
+  workflow_dispatch:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Guard script
+        env:
+          OBF_KEY: ${{ secrets.OBF_KEY }}
+        run: node tools/license_guard.mjs --check
+
+      - name: Literal strings
+        run: |
+          set -e
+          grep -q "NON-COMMERCIAL USE ONLY" README.md
+          grep -q "NON-COMMERCIAL USE ONLY" CHANGELOG.md
+          grep -q "may not be used to make money or to ask for donations in any form" README.md
+          grep -q "PolyForm Noncommercial License 1.0.0" LICENSE
+          grep -q "NON-COMMERCIAL USE ONLY" setup_esp32.bat
+          grep -q "NON-COMMERCIAL USE ONLY" tools/setup.ps1
+          grep -q "NON-COMMERCIAL USE ONLY" src/index.html
+          echo "notice present in all user-facing surfaces"

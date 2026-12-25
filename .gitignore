@@ -1,0 +1,13 @@
+.pio
+.vscode
+sdkconfig.esp32dev
+sdkconfig.esp32dev.old
+src/wifi_secrets.h
+build
+sdkconfig
+sdkconfig.old
+
+# obfuscation tool output (the map belongs in SOURCEKEY.md, which is deliberately
+# NOT listed here and NOT committed)
+tools/obf/symbolmap.json
+.obfgen
